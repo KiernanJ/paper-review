@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Paper Review</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Paper Review</div>
+    <div class="nav">
+      <button id="nav-back" class="icon-btn" title="Back">‹</button>
+      <button id="nav-home" class="ghost small" title="Your Overleaf projects">Projects</button>
+      <button id="nav-reload" class="icon-btn" title="Reload Overleaf">↻</button>
+    </div>
+    <div id="project-name" class="project-name muted">Open a project in Overleaf</div>
+    <div class="sync">
+      <span id="sync-status" class="muted small-text"></span>
+      <button id="btn-sync" class="ghost small" disabled title="Copy the latest version of the project for Claude to read">Sync</button>
+    </div>
+    <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
+    <div id="settings" class="popover hidden">
+      <label>Overleaf address
+        <input id="overleaf-url" spellcheck="false" placeholder="https://www.overleaf.com">
+      </label>
+      <p class="muted small-text">Change this only if your institution runs its own Overleaf server.</p>
+      <div class="row">
+        <button id="settings-save">Save</button>
+        <button id="settings-data" class="ghost">Open data folder</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout" id="layout">
+    <section class="left" id="left">
+      <webview id="overleaf" partition="persist:overleaf" allowpopups></webview>
+      <div id="overleaf-error" class="overlay-message hidden"></div>
+    </section>
+
+    <div class="gutter gutter-v" title="Drag to resize"></div>
+
+    <aside class="right" id="right">
+      <section class="panel" id="panel-comments" data-panel="comments">
+        <header class="panel-head">
+          <button class="collapse" aria-label="Collapse">▾</button>
+          <h3>Reviewer comments</h3>
+          <div class="progress" id="comment-progress" title="Comments marked done or won't change"></div>
+          <button id="btn-add-comments" class="ghost small" title="Add reviewer reports">Add</button>
+          <button id="btn-export" class="ghost small" title="Save a response letter with your replies">Export</button>
+        </header>
+        <div class="panel-body">
+          <div class="comment-toolbar">
+            <div class="segmented small" id="comment-sort" title="Order">
+              <button data-sort="paper" class="active" title="In the order they occur in the paper">Paper</button>
+              <button data-sort="reviewer" title="In the order the reviewers wrote them">Reviewer</button>
+            </div>
+            <select id="comment-filter" class="small-select" title="Show">
+              <option value="open">Open</option>
+              <option value="all">All</option>
+              <option value="closed">Closed</option>
+            </select>
+          </div>
+          <form id="import-form" class="import-form hidden">
+            <textarea id="import-text" rows="8" placeholder="Paste the reviewer reports here, or choose the files they came in (PDF or text). Claude splits them into separate comments and finds where each one applies in the paper."></textarea>
+            <div class="row">
+              <button type="button" id="import-pick" class="ghost">Choose files…</button>
+              <span id="import-files" class="muted small-text"></span>
+            </div>
+            <div class="row">
+              <button type="submit" id="import-go">Split into comments</button>
+              <button type="button" id="import-single" class="ghost" title="Add the text as one comment without asking Claude">Add as one comment</button>
+              <button type="button" id="import-cancel" class="ghost">Cancel</button>
+            </div>
+            <div id="import-progress" class="import-progress"></div>
+          </form>
+          <div id="comment-list" class="comment-list"></div>
+          <div id="comments-empty" class="empty muted">
+            <p><b>No reviewer comments yet.</b></p>
+            <p>Press <b>Add</b> and paste the reports or choose the PDF. Claude splits them into separate comments, finds where each one applies, and lists them in paper order.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="gutter gutter-h"></div>
+
+      <section class="panel" id="panel-chat" data-panel="chat">
+        <header class="panel-head">
+          <button class="collapse" aria-label="Collapse">▾</button>
+          <h3>Claude</h3>
+          <select id="model-select" class="small-select" title="Model">
+            <option value="">Default model</option>
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+          </select>
+          <button id="btn-new-chat" class="ghost small" title="Start a fresh conversation">New chat</button>
+        </header>
+        <div class="panel-body chat-body">
+          <div class="mode-bar">
+            <div class="segmented" id="mode-select" role="tablist" aria-label="Mode">
+              <button data-mode="polish" role="tab">Polish</button>
+              <button data-mode="recommend" role="tab" class="active">Recommend</button>
+              <button data-mode="guided" role="tab">Guided</button>
+            </div>
+            <div id="mode-help" class="mode-help muted"></div>
+          </div>
+          <div id="messages" class="messages"></div>
+          <form id="chat-form" class="chat-form">
+            <div class="chips">
+              <span id="chip-selection" class="chip hidden"><span></span><button type="button" aria-label="Don't attach">×</button></span>
+              <span id="chip-comment" class="chip comment-chip hidden"><span></span><button type="button" aria-label="Don't attach">×</button></span>
+            </div>
+            <div id="quick-actions" class="quick-actions"></div>
+            <div class="chat-input-row">
+              <textarea id="chat-input" rows="2" placeholder="Ask Claude…  (Enter to send, Shift+Enter for a new line)"></textarea>
+              <button type="submit" id="chat-send">Send</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/vendor/marked/marked.umd.js"></script>
+  <script src="/vendor/dompurify/purify.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

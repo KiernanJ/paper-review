@@ -1,0 +1,30 @@
+{
+  "name": "paper-review",
+  "version": "0.1.0",
+  "description": "Address reviewer comments with Overleaf, the comments, and Claude side by side",
+  "main": "main.js",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js && electron test/e2e.js"
+  },
+  "bin": {
+    "paper-review": "bin/paper-review.js"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "electron": "^45.6.0",
+    "fflate": "^0.8.3",
+    "marked": "^18.4.0"
+  },
+  "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "esbuild": "^0.28.2"
+  },
+  "allowScripts": {
+    "electron@45.6.0": true,
+    "esbuild@0.28.2": true
+  }
+}
