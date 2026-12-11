@@ -1,8 +1,9 @@
 # Paper Review
 
-A desktop app for working through peer-review comments on a LaTeX paper. It shows Overleaf on the left
-and two panels on the right: the reviewer comments, in the order they occur in the paper, and a Claude
-chat that can read the paper and make changes in it.
+A desktop app for working through peer-review comments on a LaTeX paper, or revisions of your own draft.
+It shows Overleaf on the left and two panels on the right: the reviewer comments (or, in Draft mode, your
+revision plan), in the order they occur in the paper, and a Claude chat that can read the paper and make
+changes in it.
 
 You still work in Overleaf with your normal account, so your collaborators see every change live, and
 Overleaf's history, track changes and ⌘Z all keep working.
@@ -31,8 +32,10 @@ The first time, sign in to Overleaf in the left pane. You stay signed in between
    separate comments (R1.1, R1.2, R2.1…), labels each as major, minor, typo or question, and finds the
    passage each one is about.
 2. **Work in paper order.** *Paper* sorts the comments by where they fall in the paper, following
-   `\input`/`\include`d files. *Reviewer* keeps the order the reviewers wrote them in. Click the 📍 link to
-   jump to the passage in Overleaf. Click a comment to attach it to your next chat message.
+   `\input`/`\include`d files. *Reviewer* keeps the order the reviewers wrote them in. The type list
+   (*All types*, *Major*, *Typo*…) shows one kind of comment at a time. Click the 📍 link to jump to the
+   passage in Overleaf. Click a comment to attach it to your next chat message. **Remove** takes a comment
+   off the list. **Clear** removes several at once: the closed ones, the ones the filters show, or all of them.
 3. **Ask Claude**, in one of three modes:
 
    | Mode | What Claude may do | Enforced by the app |
@@ -46,6 +49,39 @@ The first time, sign in to Overleaf in the left pane. You stay signed in between
 4. **Write the replies.** Under each comment, **Reply** holds your answer for the response letter.
    **Draft with Claude** writes one from the comment and the edits applied for it. Set each comment to
    *Done* or *Won't change*. **Export** saves the response letter as LaTeX (`.tex`) or Markdown (`.md`).
+
+## Draft mode
+
+Press **Draft** in the top bar to revise your own draft. You don't need reviewer comments for this.
+**Review** switches back. The app remembers the choice for each project.
+
+1. **Make a revision plan.** The top panel becomes *Revision plan*. Press **Add** and paste your own
+   notes on what to change, or your co-authors' feedback, then press **Plan with Claude**. Claude turns
+   them into tasks (T1, T2…) and finds where each one applies. Leave the box empty and Claude reads the
+   draft and suggests a plan itself. **Add as one task** adds your text without asking Claude.
+2. **Work through the tasks** in paper order, as with comments. Set each one to *To do*, *Done* or
+   *Dropped*, and keep **Notes** on it. Click a task to attach it to your next message. The type list shows
+   one kind of task at a time: *Structure*, *Content*, *Clarity*, *Style*, *Figure* or *Other*. **Remove**
+   takes a task off the plan. **Clear** removes *Claude's suggestions* (tasks Claude proposed by reading the
+   paper, but not the ones from your notes or that you typed), the done and dropped tasks, the ones the
+   filters show, or the whole plan.
+3. **Draft with Claude.** Draft mode has a fourth chat mode, **Write**:
+
+   | Mode | What Claude may do | Enforced by the app |
+   |---|---|---|
+   | **Write** | Draft new or rewritten passages, whole paragraphs if needed: a missing paragraph, a rewrite of the selected text, the next paragraph after it. | Nothing changes until you press **Apply** on a passage. You can **Edit** it first, apply passages in any order, and **Undo** each one. |
+
+   Polish, Recommend and Guided work as in Review mode. Quick actions: **Find revision points**,
+   **Draft T3**, **Rewrite selection**, **Continue from here**, **Review the plan** and **Critique this section**.
+
+   **Find revision points** has Claude read the paper and propose tasks, shown in the chat as cards. Nothing
+   is added until you press **Add to plan** on a card, or **Add all**. You can also just ask, for example
+   "look over Section 3 and add revision points", and Claude answers with the same cards. Claude is told never to make
+   up results, numbers or citations. Where one is needed, it leaves a placeholder such as `\todo{cite}`.
+4. **Export** saves a revision log (Markdown): each task by status, with your notes and the edits applied.
+
+Draft mode has its own chat with Claude, separate from the one in Review mode. Switching modes doesn't
+lose either one.
 
 Shortcuts, which work even while typing in Overleaf:
 
@@ -69,7 +105,7 @@ it out.
 
 ## Where things are saved
 
-Comments, replies, the chat and Claude's copy of each project are kept per Overleaf project in
+Comments, replies, the revision plan, both chats and Claude's copy of each project are kept per Overleaf project in
 `~/Library/Application Support/Paper Review/projects/<project id>/`. Nothing is added to your Overleaf
 project. ⚙ → **Open data folder** shows the folder.
 
@@ -86,7 +122,8 @@ npm test
 
 This runs the unit tests and an end-to-end test. The end-to-end test drives the real app against a fake
 Overleaf page that uses CodeMirror 6 and Overleaf's file-tree markup, with a stand-in for `claude`. It
-covers importing comments, paper order, all three modes, undo, and what Claude is told.
+covers importing comments, paper order, all four modes, undo, Draft mode's plan and separate chat, and
+what Claude is told.
 
 ## Limits
 

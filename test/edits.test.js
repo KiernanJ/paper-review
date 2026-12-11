@@ -4,9 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
-import { splitMessage, parseEdits, checkPolish, wordDiff, findMatches } from '../lib/edits.js';
+import { splitMessage, parseEdits, parseTasks, checkPolish, wordDiff, findMatches } from '../lib/edits.js';
 import { extractSnapshot, readingOrder, paperPosition, locate } from '../lib/paper.js';
-import { letterLatex, letterMarkdown } from '../lib/letter.js';
+import { letterLatex, letterMarkdown, revisionLogMarkdown } from '../lib/letter.js';
 
 const block = (file, find, replace, extra = '') => `\`\`\`edit\nfile: ${file}\n${extra}--- find\n${find}\n--- replace\n${replace}\n\`\`\``;
 
@@ -42,6 +42,24 @@ test('an unfinished block is reported as incomplete while streaming', () => {
 test('malformed edits carry an error', () => {
   assert.match(parseEdits('```edit\n--- find\nx\n--- replace\ny\n```')[0].error, /which file/);
   assert.match(parseEdits('```edit\nfile: a.tex\n--- find\nsame\n--- replace\nsame\n```')[0].error, /does not change/);
+});
+
+test('task blocks are parsed and numbered apart from edit blocks', () => {
+  const task = '```task\nkind: Clarity\nsummary: Define the noise model\nfile: ./main.tex\nsection: Method\nquote: "We propose a  approach"\n---\nSay what noise the method assumes\nbefore using it.\n```';
+  const text = `Two points.\n\n${task}\n\n${block('a.tex', 'x', 'y')}\n\n\`\`\`task\nkind: nonsense\n---\nAdd a conclusion.\n\`\`\``;
+  const segs = splitMessage(text);
+  assert.deepEqual(segs.map((s) => `${s.type}${s.index ?? ''}`), ['md', 'task0', 'md', 'edit0', 'md', 'task1']);
+  const [a, b] = parseTasks(text);
+  assert.equal(a.kind, 'clarity');
+  assert.equal(a.summary, 'Define the noise model');
+  assert.equal(a.file, 'main.tex');
+  assert.equal(a.quote, 'We propose a  approach');
+  assert.equal(a.text, 'Say what noise the method assumes\nbefore using it.');
+  assert.equal(b.kind, 'other');
+  assert.equal(b.text, 'Add a conclusion.');
+  assert.equal(parseEdits(text).length, 1);
+  assert.match(parseTasks('```task\nkind: style\n---\n\n```')[0].error, /empty/);
+  assert.equal(splitMessage('```task\nkind: style\nsumm').pop().complete, false);
 });
 
 test('ordinary code fences are left as prose', () => {
@@ -138,4 +156,24 @@ test('response letter escapes reviewer text for LaTeX and keeps replies', () => 
   assert.match(tex, /\\subsection\*\{Reviewer 2\}/);
   const md = letterMarkdown('My Paper', items);
   assert.match(md, /> Cite more work\./);
+});
+
+test('a "task:" line (Draft mode) names the item an edit is for, like "comment:"', () => {
+  const [e] = parseEdits(block('a.tex', 'old text', 'new text', 'task: T4\nwhy: clarity\n'));
+  assert.equal(e.comment, 'T4');
+  assert.equal(e.why, 'clarity');
+});
+
+test('the revision log groups tasks by status with notes and applied edits', () => {
+  const md = revisionLogMarkdown('My Paper', [
+    { id: 'T1', summary: 'Add limitations', text: 'Add a limitations paragraph.', status: 'done', response: 'Added to Discussion.', changes: [{ why: 'New paragraph', file: 'disc.tex' }], location: { section: 'Discussion' } },
+    { id: 'T2', summary: 'Tighten intro', text: 'Tighten intro', status: 'open', changes: [] },
+    { id: 'T3', summary: 'Cut appendix B', text: 'Cut it.', status: 'wontfix', changes: [] },
+  ]);
+  assert.match(md, /^# Revisions: My Paper/);
+  assert.ok(md.indexOf('## Done') < md.indexOf('## Still to do') && md.indexOf('## Still to do') < md.indexOf('## Dropped'));
+  assert.match(md, /\*\*T1 · Add limitations\*\* \(Discussion\)/);
+  assert.match(md, /_Notes:_ Added to Discussion\./);
+  assert.match(md, /_1 edit applied:_ New paragraph/);
+  assert.ok(!md.includes('Tighten intro\n  Tighten intro'), 'does not repeat a text that equals the summary');
 });

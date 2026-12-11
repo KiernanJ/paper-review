@@ -1,5 +1,6 @@
 // Main wiring: follows which Overleaf project is open, keeps Claude's copy of it fresh, and
-// connects the comments panel and the chat to the editor.
+// connects the list panel and the chat to the editor. The Review / Draft switch decides
+// whether the list holds reviewer comments or your own revision plan, and which chat is shown.
 import { Overleaf, explain } from './overleaf.js';
 import { initLayout } from './layout.js';
 import * as comments from './comments.js';
@@ -12,6 +13,7 @@ const state = {
   config: null,
   projectId: null,
   projectName: '',
+  workspace: 'review',
   lastSync: 0,
   syncing: null,
   status: null,
@@ -34,6 +36,7 @@ async function main() {
     address: (c) => { comments.focus(c.id); chat.addressComment(c); },
     selectionLocation,
     onFocus: () => pushContext(),
+    onListChange: () => chat.refreshTasks(),
     notify,
   });
   chat.initChat({
@@ -48,9 +51,13 @@ async function main() {
       return s.ok ? s : { ok: false, message: explain(s) };
     },
     openComments: () => comments.ordered(comments.getComments().filter((c) => !comments.isClosed(c))),
+    planItems: () => (comments.listName() === 'tasks' ? comments.ordered(comments.getComments()) : []),
+    taskExists: (id) => comments.listName() === 'tasks' && !!comments.byId(id),
+    addTask,
     unfocusComment: () => comments.focus(null),
     notify,
   });
+  showWorkspace('review');
   window.paper.onShortcut(onShortcut);
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && ['j', 'k'].includes(e.key.toLowerCase())) {
@@ -77,6 +84,10 @@ function wireTopBar() {
   $('nav-home').addEventListener('click', () => { hideOverlay(); overleaf.home(); });
   $('nav-reload').addEventListener('click', () => { hideOverlay(); overleaf.reload(); });
   $('btn-sync').addEventListener('click', () => sync({ force: true }));
+  $('workspace-select').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-ws]');
+    if (b) switchWorkspace(b.dataset.ws);
+  });
   $('btn-settings').addEventListener('click', () => {
     $('settings').classList.toggle('hidden');
     $('overleaf-url').value = state.config.overleafUrl;
@@ -121,6 +132,29 @@ function showSyncAge() {
   $('sync-status').textContent = `Synced ${s < 60 ? 'just now' : `${Math.round(s / 60)} min ago`}`;
 }
 
+// ---------- Review / Draft ----------
+
+// Put the switch, the list panel's labels and the chat's modes in step with a workspace.
+function showWorkspace(ws, projectState) {
+  state.workspace = ws === 'draft' ? 'draft' : 'review';
+  document.body.classList.toggle('ws-draft', state.workspace === 'draft');
+  for (const b of $('workspace-select').querySelectorAll('button')) b.classList.toggle('active', b.dataset.ws === state.workspace);
+  chat.setWorkspace(state.workspace);
+  comments.setWorkspace(state.workspace, projectState);
+}
+
+async function switchWorkspace(ws) {
+  if (ws === state.workspace) return;
+  if (chat.isBusy()) { notify('Wait for Claude to finish, or press Stop, before switching.'); return; }
+  const id = state.projectId;
+  if (!id) { showWorkspace(ws); await chat.load(null); return; }
+  const res = await window.paper.setWorkspace(id, ws);
+  if (state.projectId !== id) return;
+  showWorkspace(ws, res.state);
+  await chat.load(id);
+  notify(ws === 'draft' ? 'Draft mode: your revision plan and a separate chat.' : 'Review mode: reviewer comments and the response letter.');
+}
+
 // ---------- Project ----------
 
 async function setProject(id) {
@@ -142,7 +176,7 @@ async function setProject(id) {
   if (state.projectId !== id) return;
   state.lastSync = res.state.lastSync ? Date.parse(res.state.lastSync) : 0;
   setProjectName(res.state.projectName);
-  comments.setComments(res.state.comments);
+  showWorkspace(res.state.workspace, res.state);
   await chat.load(id);
   // Fetch a fresh copy once the page has loaded.
   setTimeout(() => { if (state.projectId === id) sync({ force: true }); }, 1500);
@@ -189,7 +223,7 @@ async function sync({ force = false } = {}) {
     const res = await window.paper.importSnapshot(id, zip.base64);
     if (state.projectId !== id) return false;
     state.lastSync = Date.now();
-    comments.setComments(res.state.comments);
+    comments.setFromState(res.state);
     return true;
   })().catch((err) => { notify(`Couldn't copy the project: ${cleanError(err)}`); return false; })
     .finally(() => { state.syncing = null; showSyncAge(); });
@@ -224,7 +258,13 @@ async function buildContext({ selection, comment }) {
   } else if (path && st?.cursorLine) {
     parts.push(`The author has ${path} open in Overleaf, with the cursor on line ${st.cursorLine}.`);
   }
-  if (comment) {
+  if (comment && state.workspace === 'draft') {
+    const where = comment.location?.file
+      ? `It is about ${comment.location.file}${comment.location.section ? ` (${comment.location.section})` : ''}${comment.location.quote ? `, at: "${comment.location.quote}"` : ''}.`
+      : 'It is about the paper as a whole.';
+    parts.push(`Revision task ${comment.id} (${comment.kind}) from the author's plan:\n> ${comment.text.replace(/\n/g, '\n> ')}\n${where}${comment.response?.trim() ? `\nThe author's notes on it: ${comment.response.trim()}` : ''}\nUse "task: ${comment.id}" in edit blocks that work on it.`);
+    labels.push(comment.id);
+  } else if (comment) {
     const where = comment.location?.file
       ? `It applies to ${comment.location.file}${comment.location.section ? ` (${comment.location.section})` : ''}${comment.location.quote ? `, at: "${comment.location.quote}"` : ''}.`
       : 'It is about the paper as a whole.';
@@ -249,7 +289,7 @@ async function reveal(file, quote) {
 }
 
 async function revealComment(c) {
-  if (!c.location?.file) { notify('This comment is about the whole paper.'); return; }
+  if (!c.location?.file) { notify(comments.wholePaperNote()); return; }
   const r = await reveal(c.location.file, c.location.quote);
   if (!r.ok) notify(r.message);
 }
@@ -261,10 +301,30 @@ async function applyEdit(edit, key) {
   const path = r.path || edit.file;
   await window.paper.writeSnapshotFile(state.projectId, path, r.text).catch(() => {});
   if (edit.comment && comments.byId(edit.comment)) {
-    const data = await window.paper.logChange(state.projectId, edit.comment, { key, file: path, why: edit.why, before: r.before, after: edit.replace });
-    comments.setComments(data.comments);
+    const data = await window.paper.logChange(state.projectId, edit.comment, { key, file: path, why: edit.why, before: r.before, after: edit.replace }, comments.listName());
+    comments.setFromState(data);
   }
   return { ok: true, path, before: r.before };
+}
+
+// Add a task Claude proposed in the chat to the revision plan (Draft only).
+async function addTask(task) {
+  if (!state.projectId || comments.listName() !== 'tasks') return { ok: false, message: 'Switch to Draft to add tasks to the plan.' };
+  const before = new Set(comments.getComments().map((c) => c.id));
+  try {
+    const data = await window.paper.addComment(state.projectId, {
+      text: task.text,
+      summary: task.summary,
+      kind: task.kind,
+      location: task.file ? { file: task.file, quote: task.quote, section: task.section } : (task.section ? { file: '', quote: '', section: task.section } : null),
+      source: 'claude',
+    }, 'tasks');
+    const added = (data.tasks || []).find((t) => !before.has(t.id));
+    comments.setFromState(data);
+    return added ? { ok: true, id: added.id } : { ok: false, message: "Couldn't add the task." };
+  } catch (err) {
+    return { ok: false, message: cleanError(err) };
+  }
 }
 
 async function undoEdit(applied, key) {
@@ -272,7 +332,7 @@ async function undoEdit(applied, key) {
   if (!r.ok) return { ok: false, message: explain(r) };
   await window.paper.writeSnapshotFile(state.projectId, r.path || applied.file, r.text).catch(() => {});
   const owner = comments.getComments().find((c) => (c.changes || []).some((x) => x.key === key));
-  if (owner) comments.setComments((await window.paper.logChange(state.projectId, owner.id, { key, undo: true })).comments);
+  if (owner) comments.setFromState(await window.paper.logChange(state.projectId, owner.id, { key, undo: true }, comments.listName()));
   return { ok: true };
 }
 

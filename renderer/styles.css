@@ -99,6 +99,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .project-name.active { color: var(--text); }
 .sync { display: flex; align-items: center; gap: 8px; }
+.segmented.workspace button { padding: 2px 14px; }
+body.ws-draft .segmented.workspace button.active { background: var(--info); color: #fff; }
+body.ws-draft .topbar { box-shadow: inset 0 -2px 0 var(--info); }
 .popover {
   position: absolute; top: 40px; right: 10px; z-index: 50;
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
@@ -158,7 +161,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .empty p { margin: 0 0 8px; }
 
 .comment-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 0; flex: none; }
-.comment-toolbar select { margin-left: auto; }
+.comment-toolbar #kind-filter { margin-left: auto; }
+
+/* Clear menu */
+.clear-menu { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); flex: none; font-size: 12px; }
+.clear-menu .row { width: 100%; }
+.clear-menu button.confirm { color: var(--bad); font-weight: 600; }
 
 /* Import form */
 .import-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); flex: none; }
@@ -181,6 +189,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .comment.kind-minor { border-left-color: var(--warn); }
 .comment.kind-typo { border-left-color: var(--info); }
 .comment.kind-question { border-left-color: #805ad5; }
+.comment.kind-structure { border-left-color: var(--bad); }
+.comment.kind-content { border-left-color: var(--warn); }
+.comment.kind-clarity { border-left-color: var(--info); }
+.comment.kind-style { border-left-color: var(--ok); }
+.comment.kind-figure { border-left-color: #805ad5; }
 .comment.focused { outline: 2px solid var(--accent); outline-offset: -1px; }
 .comment.closed { opacity: 0.6; }
 .comment.closed .c-summary { text-decoration: line-through; }
@@ -292,3 +305,16 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .e-foot label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
 .edit-card.pending-stream .e-diff { color: var(--muted); }
 .edit-card.malformed .e-diff { color: var(--bad); font-family: var(--font); }
+
+/* Type filter: tinted while it hides some items */
+#kind-filter.active-filter { border-color: var(--accent); background: var(--accent-soft); }
+
+/* Revision tasks Claude proposes in the chat (Draft) */
+.task-card { border-left: 3px solid var(--muted); }
+.task-card.kind-structure { border-left-color: var(--bad); }
+.task-card.kind-content { border-left-color: var(--warn); }
+.task-card.kind-clarity { border-left-color: var(--info); }
+.task-card.kind-style { border-left-color: var(--ok); }
+.task-card.kind-figure { border-left-color: #805ad5; }
+.task-card .e-diff { white-space: pre-wrap; font-family: var(--font); }
+.e-kind { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }

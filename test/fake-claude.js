@@ -11,6 +11,19 @@ process.stdin.on('end', () => {
   const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
   out({ type: 'system', subtype: 'init', session_id: 'fake-session' });
 
+  if (args.includes('--json-schema') && args[args.indexOf('--json-schema') + 1].includes('"tasks"')) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'main.tex' } }] } });
+    out({
+      type: 'result', subtype: 'success', is_error: false, session_id: 'fake-session', result: '',
+      structured_output: { tasks: [
+        { text: 'Explain how the approach works.', summary: 'Explain the approach', kind: 'content', file: 'main.tex', quote: 'We propose an approach', section: 'Method' },
+        { text: 'Say what prior work lacks.', summary: 'Motivate against prior work', kind: 'clarity', file: 'sections/intro.tex', quote: 'Prior work exists.', section: 'Introduction' },
+        { text: 'Add a conclusion.', summary: 'Add a conclusion', kind: 'structure', file: '', quote: '', section: '' },
+      ] },
+    });
+    return;
+  }
+
   if (args.includes('--json-schema')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'results shows' } }] } });
     out({
@@ -25,8 +38,12 @@ process.stdin.on('end', () => {
   }
 
   let text;
-  if (prompt.includes('[Mode: Polish')) {
+  if (prompt.includes('find the revision points')) {
+    text = 'Three points, the method one first.\n\n```task\nkind: clarity\nsummary: Name the approach\nfile: main.tex\nsection: Method\nquote: We propose a  approach\n---\nSay what the approach is called and what it does.\n```\n\n```task\nkind: style\nsummary: Tone down the results claim\nfile: sections/intro.tex\nsection: Introduction\nquote: our method work well\n---\nSoften the claim until the results support it.\n```\n\n```task\nkind: structure\nsummary: Add a related-work section\nfile: \nsection: \nquote: \n---\nGive prior work its own section after the introduction.\n```\n';
+  } else if (prompt.includes('[Mode: Polish')) {
     text = 'Two fixes.\n\n```edit\nfile: sections/intro.tex\ncomment: R1.1\nwhy: Subject-verb agreement\n--- find\nThe results shows that our method work well\n--- replace\nThe results show that our method works well\n```\n\n```edit\nfile: sections/intro.tex\nwhy: Wrong citation\n--- find\nwell~\\cite{a}\n--- replace\nwell~\\cite{b}\n```\n';
+  } else if (prompt.includes('[Mode: Write')) {
+    text = 'Two passages.\n\n```edit\nfile: main.tex\nwhy: Explain the approach\n--- find\nWe propose an approach\n--- replace\nWe propose an approach that learns from examples.\n\nIt has two stages\n```\n\n```edit\nfile: sections/intro.tex\ntask: T2\nwhy: Motivate the paper\n--- find\nPrior work exists.\n--- replace\nPrior work exists.\n\nYet none of it handles noisy data.\n```\n';
   } else if (prompt.includes('[Mode: Guided')) {
     text = 'Plan:\n1. Fix the article.\n2. Remove the repeated word.\n\n```edit\nfile: main.tex\ncomment: R1.2\nwhy: Article\n--- find\nWe propose a  approach\n--- replace\nWe propose an approach\n```\n\n```edit\nfile: main.tex\nwhy: Repeated word\n--- find\nfor the the problem\n--- replace\nfor the problem\n```\n';
   } else {

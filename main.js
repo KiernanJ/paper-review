@@ -1,4 +1,5 @@
-// Paper Review: Overleaf on the left, reviewer comments and a Claude chat on the right.
+// Paper Review: Overleaf on the left, reviewer comments (Review) or your revision plan (Draft)
+// and a Claude chat on the right.
 // This is Electron's main process: it owns the window, keeps Overleaf's login in its own
 // persistent browser session, stores per-project state, and runs Claude Code.
 import { app, BrowserWindow, ipcMain, protocol, net, session, shell, dialog } from 'electron';
@@ -7,9 +8,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProjectStore, newId, readJson, writeJson } from './lib/store.js';
 import { askClaude } from './lib/claude.js';
-import { SYSTEM_PROMPT, MODES, modeRules, COMMENTS_SCHEMA, commentsPrompt, responsePrompt } from './lib/prompts.js';
+import { SYSTEM_PROMPTS, WORKSPACES, MODES, modeRules, TASK_BLOCK_RULES, COMMENTS_SCHEMA, commentsPrompt, responsePrompt, TASKS_SCHEMA, planPrompt } from './lib/prompts.js';
 import { extractSnapshot, listFiles, isTextFile, readText, writeText, readingOrder, paperPosition, locate } from './lib/paper.js';
-import { letterMarkdown, letterLatex } from './lib/letter.js';
+import { letterMarkdown, letterLatex, revisionLogMarkdown } from './lib/letter.js';
 
 const appDir = path.dirname(fileURLToPath(import.meta.url));
 const OVERLEAF_PARTITION = 'persist:overleaf';
@@ -139,14 +140,27 @@ async function storeFor(projectId) {
   return stores.get(projectId);
 }
 
-// Recompute where each comment sits in the paper, from its quoted passage.
+// Reviewer comments live in `comments` (Review), revision tasks in `tasks` (Draft). Both have
+// the same shape, so the same handlers serve both; `list` says which one a call is about.
+const LISTS = ['comments', 'tasks'];
+function listOf(data, list = 'comments') {
+  if (!LISTS.includes(list)) throw new Error(`Unknown list: ${list}`);
+  data[list] = data[list] || [];
+  return data[list];
+}
+const checkWorkspace = (ws = 'review') => {
+  if (!WORKSPACES.includes(ws)) throw new Error(`Unknown workspace: ${ws}`);
+  return ws;
+};
+
+// Recompute where each comment and task sits in the paper, from its quoted passage.
 async function placeComments(store, data) {
   const files = await listFiles(store.snapshotDir);
   if (!files.length) return data;
   const order = await readingOrder(store.snapshotDir, files);
   data.mainFile = order.main;
   const texts = new Map();
-  for (const c of data.comments) {
+  for (const c of [...(data.comments || []), ...(data.tasks || [])]) {
     if (!c.location?.file || !c.location.quote) { if (c.location) c.location.found = false; continue; }
     if (!texts.has(c.location.file)) texts.set(c.location.file, await readText(store.snapshotDir, c.location.file).catch(() => null));
     const text = texts.get(c.location.file);
@@ -186,7 +200,16 @@ handle('project:load', async (_e, projectId, meta = {}) => {
     if (meta.name) d.projectName = meta.name;
     if (meta.origin) d.origin = meta.origin;
   });
-  return { state: data, chat: await store.loadChat(), files: await listFiles(store.snapshotDir) };
+  return { state: data, chat: await store.loadChat(data.workspace), files: await listFiles(store.snapshotDir) };
+});
+
+// Switch between Review (reviewer comments) and Draft (your own revision plan). Each has its
+// own chat with Claude; the choice is remembered per project.
+handle('workspace:set', async (_e, projectId, workspace) => {
+  const store = await storeFor(projectId);
+  const ws = checkWorkspace(workspace);
+  const data = await store.update((d) => { d.workspace = ws; });
+  return { state: data, chat: await store.loadChat(ws) };
 });
 
 // ---------- Snapshot ----------
@@ -232,26 +255,29 @@ function run(event, requestId, options) {
 
 handle('claude:stop', (_e, requestId) => { running.get(requestId)?.stop(); return true; });
 
-handle('chat:history', async (_e, projectId) => (await storeFor(projectId)).loadChat());
+handle('chat:history', async (_e, projectId, workspace) => (await storeFor(projectId)).loadChat(checkWorkspace(workspace)));
 
-handle('chat:reset', async (_e, projectId) => {
+handle('chat:reset', async (_e, projectId, workspace) => {
   const store = await storeFor(projectId);
-  await store.updateChat((c) => { c.sessionId = null; c.messages = []; });
+  await store.updateChat((c) => { c.sessionId = null; c.messages = []; }, checkWorkspace(workspace));
   return true;
 });
 
-handle('chat:send', async (event, { projectId, requestId, mode, prompt, display, contextLabel, model }) => {
+handle('chat:send', async (event, { projectId, requestId, workspace, mode, prompt, display, contextLabel, model }) => {
+  const ws = checkWorkspace(workspace);
   if (!MODES[mode]) throw new Error(`Unknown mode: ${mode}`);
+  if (mode === 'write' && ws !== 'draft') throw new Error('Write mode is only available in Draft.');
   if (model && !/^[\w.[\]-]+$/.test(model)) throw new Error('Invalid model name');
   const store = await storeFor(projectId);
-  const chat = await store.loadChat();
-  const fullPrompt = `${modeRules(mode)}\n\n${prompt}`;
+  const chat = await store.loadChat(ws);
+  const rules = ws === 'draft' ? `${modeRules(mode)}\n\n${TASK_BLOCK_RULES}` : modeRules(mode);
+  const fullPrompt = `${rules}\n\n${prompt}`;
   const done = await run(event, requestId, {
     cwd: store.snapshotDir,
     prompt: fullPrompt,
     sessionId: chat.sessionId,
     model: model || undefined,
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: SYSTEM_PROMPTS[ws],
     addDirs: [store.reviewsDir],
   });
   const at = new Date().toISOString();
@@ -259,28 +285,39 @@ handle('chat:send', async (event, { projectId, requestId, mode, prompt, display,
     if (done.sessionId) c.sessionId = done.sessionId;
     c.messages.push({ id: newId(), role: 'user', text: display, contextLabel: contextLabel || null, mode, at });
     if (done.text) c.messages.push({ id: requestId, role: 'assistant', text: done.text, mode, at, edits: {} });
-  });
+  }, ws);
   return { ok: true, stopped: !!done.stopped };
 });
 
 // Remember what happened to each proposed edit (applied, skipped, undone...), so the chat
 // shows it again after a restart and nothing is applied twice.
-handle('chat:editState', async (_e, projectId, messageId, index, editState) => {
+handle('chat:editState', async (_e, projectId, messageId, index, editState, workspace) => {
   const store = await storeFor(projectId);
   await store.updateChat((c) => {
     const m = c.messages.find((x) => x.id === messageId);
     if (m) { m.edits = m.edits || {}; m.edits[index] = editState; }
-  });
+  }, checkWorkspace(workspace));
+  return true;
+});
+
+// Draft: remember which tasks Claude proposed in a message were added to the plan.
+handle('chat:taskState', async (_e, projectId, messageId, index, taskState) => {
+  const store = await storeFor(projectId);
+  await store.updateChat((c) => {
+    const m = c.messages.find((x) => x.id === messageId);
+    if (m) { m.tasks = m.tasks || {}; m.tasks[index] = taskState; }
+  }, 'draft');
   return true;
 });
 
 // ---------- Reviewer comments ----------
 
-handle('reviews:pickFiles', async () => {
+handle('reviews:pickFiles', async (_e, list = 'comments') => {
+  const notes = list === 'tasks';
   const res = await dialog.showOpenDialog(win, {
-    title: 'Choose reviewer reports',
+    title: notes ? 'Choose revision notes' : 'Choose reviewer reports',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Reviewer reports', extensions: ['pdf', 'txt', 'md', 'tex', 'eml'] }],
+    filters: [{ name: notes ? 'Notes' : 'Reviewer reports', extensions: ['pdf', 'txt', 'md', 'tex', 'eml', 'docx'] }],
   });
   return res.canceled ? [] : res.filePaths;
 });
@@ -327,38 +364,97 @@ handle('comments:import', async (event, { projectId, requestId, text, filePaths 
   return { ok: true, state: data, count: parsed.length };
 });
 
-handle('comments:add', async (_e, projectId, comment) => {
+// Revision tasks are numbered T1, T2… and keep their numbers when others are deleted.
+const nextTaskId = (tasks) => `T${tasks.reduce((n, t) => Math.max(n, Number(/^T(\d+)$/.exec(t.id)?.[1] || 0)), 0) + 1}`;
+
+const newTask = (tasks, t) => ({
+  id: nextTaskId(tasks),
+  reviewer: '',
+  text: String(t.text || ''),
+  summary: String(t.summary || ''),
+  kind: t.kind || 'other',
+  location: t.location ?? (t.file ? { file: String(t.file).replace(/^\.?\//, ''), quote: String(t.quote || ''), section: String(t.section || '') } : (t.section ? { file: '', quote: '', section: String(t.section) } : null)),
+  // Who the task came from: 'claude' (Claude suggested it), 'notes' (from the author's notes,
+  // via Claude) or 'author' (added as typed). Lets the author remove Claude's suggestions at once.
+  source: ['claude', 'notes', 'author'].includes(t.source) ? t.source : 'author',
+  status: 'open',
+  response: '',
+  changes: [],
+  added: new Date().toISOString(),
+});
+
+// Draft mode: Claude turns the author's notes into tasks, or reads the paper and proposes them.
+handle('tasks:plan', async (event, { projectId, requestId, text, filePaths = [], model }) => {
+  const store = await storeFor(projectId);
+  const copied = [];
+  for (const f of filePaths) {
+    const target = path.join(store.reviewsDir, path.basename(f));
+    await fs.copyFile(f, target);
+    copied.push(target);
+  }
+  const done = await run(event, requestId, {
+    cwd: store.snapshotDir,
+    prompt: planPrompt({ notes: text, sourceFiles: copied }),
+    model: model || undefined,
+    jsonSchema: TASKS_SCHEMA,
+    addDirs: [store.reviewsDir],
+  });
+  if (done.stopped) return { ok: false, stopped: true };
+  const parsed = done.structured?.tasks;
+  if (!Array.isArray(parsed)) throw new Error('Claude did not return a list of tasks. Try again.');
+  const data = await store.update(async (d) => {
+    const tasks = listOf(d, 'tasks');
+    const source = text?.trim() || copied.length ? 'notes' : 'claude';
+    for (const t of parsed) tasks.push(newTask(tasks, { ...t, source }));
+    await placeComments(store, d);
+  });
+  return { ok: true, state: data, count: parsed.length };
+});
+
+handle('comments:add', async (_e, projectId, comment, list = 'comments') => {
   const store = await storeFor(projectId);
   return store.update(async (d) => {
-    const n = d.comments.filter((c) => c.id.startsWith('N.')).length + 1;
-    d.comments.push({
-      id: `N.${n}`, reviewer: String(comment.reviewer || 'Note'), text: String(comment.text || ''), summary: '', kind: comment.kind || 'minor',
-      location: comment.location || null, status: 'open', response: '', changes: [], added: new Date().toISOString(),
-    });
+    const items = listOf(d, list);
+    if (list === 'tasks') {
+      items.push(newTask(items, { ...comment, location: comment.location || null, source: comment.source === 'claude' ? 'claude' : 'author' }));
+    } else {
+      const n = items.filter((c) => c.id.startsWith('N.')).length + 1;
+      items.push({
+        id: `N.${n}`, reviewer: String(comment.reviewer || 'Note'), text: String(comment.text || ''), summary: '', kind: comment.kind || 'minor',
+        location: comment.location || null, status: 'open', response: '', changes: [], added: new Date().toISOString(),
+      });
+    }
     await placeComments(store, d);
   });
 });
 
 const EDITABLE = ['status', 'response', 'text', 'summary', 'kind', 'location'];
-handle('comments:update', async (_e, projectId, id, patch) => {
+handle('comments:update', async (_e, projectId, id, patch, list = 'comments') => {
   const store = await storeFor(projectId);
   return store.update(async (d) => {
-    const c = d.comments.find((x) => x.id === id);
+    const c = listOf(d, list).find((x) => x.id === id);
     if (!c) return;
     for (const k of EDITABLE) if (k in patch) c[k] = patch[k];
     if ('location' in patch) await placeComments(store, d);
   });
 });
 
-handle('comments:delete', async (_e, projectId, id) => {
+handle('comments:delete', async (_e, projectId, id, list = 'comments') => {
   const store = await storeFor(projectId);
-  return store.update((d) => { d.comments = d.comments.filter((c) => c.id !== id); });
+  return store.update((d) => { d[list] = listOf(d, list).filter((c) => c.id !== id); });
 });
 
-handle('comments:logChange', async (_e, projectId, id, change) => {
+// Remove several at once: Claude's suggestions, the finished ones, or the whole list.
+handle('comments:deleteMany', async (_e, projectId, ids, list = 'comments') => {
+  const store = await storeFor(projectId);
+  const gone = new Set((Array.isArray(ids) ? ids : []).map(String));
+  return store.update((d) => { d[list] = listOf(d, list).filter((c) => !gone.has(c.id)); });
+});
+
+handle('comments:logChange', async (_e, projectId, id, change, list = 'comments') => {
   const store = await storeFor(projectId);
   return store.update((d) => {
-    const c = d.comments.find((x) => x.id === id);
+    const c = listOf(d, list).find((x) => x.id === id);
     if (!c) return;
     c.changes = c.changes || [];
     if (change.undo) c.changes = c.changes.filter((x) => x.key !== change.key);
@@ -380,10 +476,21 @@ handle('comments:draftResponse', async (event, { projectId, requestId, id, model
   return { ok: !done.stopped, text: done.text?.trim() ?? '' };
 });
 
-handle('comments:export', async (_e, projectId) => {
+handle('comments:export', async (_e, projectId, list = 'comments') => {
   const store = await storeFor(projectId);
   const data = await store.load();
   const safeName = (data.projectName || 'paper').replace(/[^\w.-]+/g, '-').slice(0, 60);
+  if (list === 'tasks') {
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Save revision log',
+      defaultPath: path.join(app.getPath('documents'), `${safeName}-revisions.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    await fs.writeFile(res.filePath, revisionLogMarkdown(data.projectName, listOf(data, 'tasks')));
+    shell.showItemInFolder(res.filePath);
+    return res.filePath;
+  }
   const res = await dialog.showSaveDialog(win, {
     title: 'Save response letter',
     defaultPath: path.join(app.getPath('documents'), `${safeName}-response.tex`),

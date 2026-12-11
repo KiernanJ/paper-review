@@ -174,6 +174,97 @@ try {
   check(guided?.edits?.[0]?.status === 'applied' && guided?.edits?.[1]?.status === 'undone', 'remembers what happened to each step', JSON.stringify(guided?.edits));
   const snapNow = fs.readFileSync(path.join(snapshot, 'main.tex'), 'utf8');
   check(snapNow === docs['main.tex'], "keeps Claude's copy in step with applied edits");
+
+  // ---------- Draft mode: revision plan, Write mode, separate chat ----------
+  const reviewChatCount = chatFile.messages.length;
+  await click('#workspace-select button[data-ws="draft"]');
+  await until(() => ui(`document.getElementById('list-title').textContent === 'Revision plan'`), 'draft workspace');
+  check(await ui(`document.querySelectorAll('.msg-wrap').length === 0 && document.querySelectorAll('#comment-list .comment').length === 0`), 'Draft starts with its own empty chat and plan');
+  check(await ui(`!document.querySelector('#mode-select button[data-mode="write"]').classList.contains('hidden')`), 'Draft offers Write mode');
+  await click('#btn-add-comments');
+  await ui(`document.getElementById('import-form').requestSubmit(); true`);
+  await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 3`), 'plan made');
+  const taskOrder = await ui(`[...document.querySelectorAll('#comment-list .comment')].map((c) => c.dataset.id)`);
+  check(JSON.stringify(taskOrder) === '["T2","T1","T3"]', 'Claude suggests a plan with an empty box; tasks are listed in paper order', JSON.stringify(taskOrder));
+  const planPrompt = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(JSON.parse).pop().prompt;
+  check(planPrompt.includes('propose a revision plan'), 'asks Claude to read the draft and propose a plan');
+
+  await click('#comment-list .comment[data-id="T2"]');
+  const mainBefore = docs['main.tex'];
+  const introBefore = docs['sections/intro.tex'];
+  await sendChat('write', 'Draft text for this.');
+  check(await ui(`${lastMsg('.edit-card')}.length === 2`), 'Write shows each drafted passage as a card');
+  check(docs['main.tex'] === mainBefore && docs['sections/intro.tex'] === introBefore, 'Write applies nothing until you press Apply');
+  const writeCall = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(JSON.parse).pop();
+  const sys = writeCall.args[writeCall.args.indexOf('--append-system-prompt') + 1];
+  check(/Draft mode/.test(sys) && writeCall.prompt.startsWith('[Mode: Write') && writeCall.prompt.includes('Revision task T2'), 'Draft uses its own system prompt and sends the clicked task', writeCall.prompt.slice(0, 200));
+  check(!writeCall.args.includes('--resume'), 'Draft does not resume the Review conversation');
+  // Apply passage 2 before passage 1: any order is allowed.
+  await ui(`${lastMsg('.edit-card')}[1].querySelector('[data-act="apply"]').click(); true`);
+  await until(() => docs['sections/intro.tex'].includes('none of it handles noisy data'), 'passage 2 applied');
+  check(docs['main.tex'] === mainBefore, 'applying one passage leaves the others alone');
+  const taskLogged = await until(() => ui(`document.querySelector('.comment[data-id="T2"] .c-actions')?.textContent.includes('1 edit applied')`), 'change logged on task', 3000).catch(() => false);
+  check(taskLogged, 'records the applied passage against task T2');
+  await ui(`${lastMsg('.edit-card')}[0].querySelector('[data-act="edit"]').click(); true`);
+  await until(() => ui(`!!${lastMsg('.edit-card')}[0].querySelector('textarea[data-role="replace"]')`), 'edit box');
+  await ui(`${lastMsg('.edit-card')}[0].querySelector('textarea[data-role="replace"]').value = 'We propose an approach that learns from a few examples.'; ${lastMsg('.edit-card')}[0].querySelector('[data-act="apply"]').click(); true`);
+  await until(() => docs['main.tex'].includes('learns from a few examples.'), 'edited passage applied');
+  check(!docs['main.tex'].includes('two stages'), 'applies the text as you edited it');
+
+  let draftChat = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects', PROJECT, 'chat-draft.json'), 'utf8'));
+  const reviewChat = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects', PROJECT, 'chat.json'), 'utf8'));
+  check(draftChat.messages.length === 2 && reviewChat.messages.length === reviewChatCount, 'keeps the Draft chat separate from the Review chat');
+
+  // ---------- Draft: Claude proposes revision points; add them to the plan ----------
+  await ui(`document.querySelector('#quick-actions [data-quick="find-tasks"]').click(); true`);
+  await until(() => ui(`document.getElementById('chat-send').textContent === 'Send' && ${lastMsg('.task-card')}.length === 3`), 'task cards');
+  const findCall = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(JSON.parse).pop();
+  check(findCall.prompt.includes('[Revision plan]') && findCall.prompt.includes('T1 (content)'), 'asks for task blocks and lists the existing plan so Claude does not repeat it');
+  check(await ui(`document.querySelectorAll('#comment-list .comment').length === 3`), 'proposed tasks are not added until you choose');
+  await ui(`${lastMsg('.task-card')}[0].querySelector('[data-act="add-task"]').click(); true`);
+  await until(() => ui(`!!document.querySelector('#comment-list .comment[data-id="T4"]')`), 'task T4 added');
+  check(await ui(`${lastMsg('.task-card')}[0].textContent.includes('Added to the plan as T4')`), 'Add to plan adds one task and says where it went');
+  await ui(`${lastMsg('[data-act="add-all-tasks"]')}[0].click(); true`);
+  await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 6`), 'all tasks added');
+  check(await ui(`${lastMsg('[data-act="add-task"]')}.length === 0`), 'Add all adds the rest, without adding T4 twice');
+  draftChat = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects', PROJECT, 'chat-draft.json'), 'utf8'));
+  check(Object.keys(draftChat.messages.pop().tasks || {}).length === 3, 'remembers which proposed tasks were added');
+
+  // ---------- Filter by type ----------
+  await ui(`{ const k = document.getElementById('kind-filter'); k.value = 'clarity'; k.dispatchEvent(new Event('change')); } true`);
+  const clarity = await ui(`[...document.querySelectorAll('#comment-list .comment')].map((c) => c.dataset.id)`);
+  check(JSON.stringify(clarity) === '["T2","T4"]', 'the type dropdown shows only that type', JSON.stringify(clarity));
+  check(await ui(`[...document.getElementById('kind-filter').options].find((o) => o.value === 'clarity').textContent === 'Clarity (2)'`), 'the dropdown counts each type');
+
+  // ---------- Remove: one, Claude's suggestions, and the filtered ones ----------
+  await ui(`document.querySelector('.comment[data-id="T4"] [data-action="delete"]').click(); true`);
+  await ui(`document.querySelector('.comment[data-id="T4"] [data-action="delete"]').click(); true`);
+  await until(() => ui(`!document.querySelector('.comment[data-id="T4"]')`), 'T4 removed');
+  check(true, 'Remove takes one task off the list (two clicks)');
+  await ui(`{ const k = document.getElementById('kind-filter'); k.value = 'all'; k.dispatchEvent(new Event('change')); } true`);
+  await click('#btn-add-comments');
+  await ui(`document.getElementById('import-text').value = 'My own note'; document.getElementById('import-single').click(); true`);
+  await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 6`), 'own task added');
+  await click('#btn-clear');
+  const label = await ui(`document.querySelector('#clear-menu [data-clear="claude"]').textContent`);
+  check(label.includes('(5 tasks)'), "Clear counts Claude's suggestions (the plan and the chat's), not your own", label);
+  await click('#clear-menu [data-clear="claude"]');
+  await click('#clear-menu [data-clear="claude"]');
+  await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 1`), 'suggestions removed');
+  check(await ui(`document.querySelector('#comment-list .comment .c-text').textContent === 'My own note'`), "removing Claude's suggestions keeps the tasks you wrote");
+  check(await ui(`!${lastMsg('.task-card')}[1].querySelector('.status').textContent.includes('Added') && !!${lastMsg('[data-act="add-task"]')}.length`), 'a removed task can be added again from the chat');
+  await click('#btn-clear');
+  await click('#clear-menu [data-clear="all"]');
+  await click('#clear-menu [data-clear="all"]');
+  await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 0`), 'all removed');
+  check(true, 'Clear removes every task');
+
+  await click('#workspace-select button[data-ws="review"]');
+  await until(() => ui(`document.getElementById('list-title').textContent === 'Reviewer comments'`), 'back to review');
+  const back = await ui(`({ msgs: document.querySelectorAll('.msg-wrap').length, write: document.querySelector('#mode-select button[data-mode="write"]').classList.contains('hidden') })`);
+  check(back.msgs === reviewChatCount / 2 && back.write, 'switching back to Review brings back its chat and hides Write', JSON.stringify(back));
+  const savedState = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects', PROJECT, 'state.json'), 'utf8'));
+  check(savedState.workspace === 'review' && savedState.tasks.length === 0 && savedState.comments.length === 3, 'remembers the workspace, plan and comments per project');
 } catch (err) {
   failures++;
   console.log(`✘ ${err.message}`);

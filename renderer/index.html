@@ -15,6 +15,10 @@
       <button id="nav-reload" class="icon-btn" title="Reload Overleaf">↻</button>
     </div>
     <div id="project-name" class="project-name muted">Open a project in Overleaf</div>
+    <div class="segmented workspace" id="workspace-select" role="tablist" aria-label="Workspace">
+      <button data-ws="review" role="tab" class="active" title="Work through reviewer comments and write the response letter">Review</button>
+      <button data-ws="draft" role="tab" title="Revise your own draft: keep a revision plan and draft new text with Claude">Draft</button>
+    </div>
     <div class="sync">
       <span id="sync-status" class="muted small-text"></span>
       <button id="btn-sync" class="ghost small" disabled title="Copy the latest version of the project for Claude to read">Sync</button>
@@ -44,23 +48,26 @@
       <section class="panel" id="panel-comments" data-panel="comments">
         <header class="panel-head">
           <button class="collapse" aria-label="Collapse">▾</button>
-          <h3>Reviewer comments</h3>
+          <h3 id="list-title">Reviewer comments</h3>
           <div class="progress" id="comment-progress" title="Comments marked done or won't change"></div>
           <button id="btn-add-comments" class="ghost small" title="Add reviewer reports">Add</button>
+          <button id="btn-clear" class="ghost small" title="Remove comments from the list">Clear</button>
           <button id="btn-export" class="ghost small" title="Save a response letter with your replies">Export</button>
         </header>
         <div class="panel-body">
           <div class="comment-toolbar">
             <div class="segmented small" id="comment-sort" title="Order">
               <button data-sort="paper" class="active" title="In the order they occur in the paper">Paper</button>
-              <button data-sort="reviewer" title="In the order the reviewers wrote them">Reviewer</button>
+              <button data-sort="reviewer" id="sort-added" title="In the order the reviewers wrote them">Reviewer</button>
             </div>
+            <select id="kind-filter" class="small-select" title="Show only one type"></select>
             <select id="comment-filter" class="small-select" title="Show">
               <option value="open">Open</option>
               <option value="all">All</option>
               <option value="closed">Closed</option>
             </select>
           </div>
+          <div id="clear-menu" class="clear-menu hidden"></div>
           <form id="import-form" class="import-form hidden">
             <textarea id="import-text" rows="8" placeholder="Paste the reviewer reports here, or choose the files they came in (PDF or text). Claude splits them into separate comments and finds where each one applies in the paper."></textarea>
             <div class="row">
@@ -78,6 +85,11 @@
           <div id="comments-empty" class="empty muted">
             <p><b>No reviewer comments yet.</b></p>
             <p>Press <b>Add</b> and paste the reports or choose the PDF. Claude splits them into separate comments, finds where each one applies, and lists them in paper order.</p>
+          </div>
+          <div id="tasks-empty" class="empty muted hidden">
+            <p><b>No revision plan yet.</b></p>
+            <p>Press <b>Add</b>. Paste your own notes on what to change, or leave the box empty and Claude reads the draft and suggests a plan. Each task is placed in the paper and listed in paper order.</p>
+            <p>Then work through the tasks with Claude. <b>Write</b> mode drafts new or rewritten paragraphs for you to apply.</p>
           </div>
         </div>
       </section>
@@ -102,6 +114,7 @@
               <button data-mode="polish" role="tab">Polish</button>
               <button data-mode="recommend" role="tab" class="active">Recommend</button>
               <button data-mode="guided" role="tab">Guided</button>
+              <button data-mode="write" role="tab" class="hidden">Write</button>
             </div>
             <div id="mode-help" class="mode-help muted"></div>
           </div>
