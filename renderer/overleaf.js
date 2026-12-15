@@ -63,7 +63,7 @@ export class Overleaf {
   status() { return this.call('status'); }
   getDoc() { return this.call('getDoc'); }
   section() { return this.call('section'); }
-  reveal(path, quote) { return this.serial('reveal', { path, quote }); }
+  reveal(path, quote, line) { return this.serial('reveal', { path, quote, line }); }
   openFile(path) { return this.serial('openFile', { path }); }
   replace(path, find, replace) { return this.serial('replace', { path, find, replace }); }
   downloadZip(projectId) { return this.call('downloadZip', { projectId }); }

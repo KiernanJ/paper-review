@@ -75,7 +75,7 @@ export function expandPanel(key) {
   document.querySelector(`.panel[data-panel="${key}"]`)?.classList.remove('collapsed');
 }
 
-function drag(handle, onMove, onEnd, onStart) {
+export function drag(handle, onMove, onEnd, onStart) {
   handle.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);

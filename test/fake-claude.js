@@ -24,6 +24,18 @@ process.stdin.on('end', () => {
     return;
   }
 
+  if (args.includes('--json-schema') && args[args.indexOf('--json-schema') + 1].includes('"topics"')) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'main.tex' } }] } });
+    out({
+      type: 'result', subtype: 'success', is_error: false, session_id: 'fake-session', result: '',
+      structured_output: { message: 'A few examples are enough.', topics: [
+        { name: 'Prior work', keywords: ['prior work', 'noisy data'] },
+        { name: 'Approach', keywords: ['approach', 'few examples'] },
+      ] },
+    });
+    return;
+  }
+
   if (args.includes('--json-schema')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'results shows' } }] } });
     out({

@@ -83,6 +83,29 @@ Press **Draft** in the top bar to revise your own draft. You don't need reviewer
 Draft mode has its own chat with Claude, separate from the one in Review mode. Switching modes doesn't
 lose either one.
 
+## See the paper's structure
+
+**Overleaf | Split | Structure** in the top bar chooses what the left side shows. *Split* puts a live drawing
+of the paper beside the editor, and *Structure* gives it the whole space. Both work in Review and Draft.
+
+The drawing is a skeleton: the spine is the paper, each rib a section or subsection, each circle a paragraph
+(larger when it has more sentences), and each dot under it a sentence. Paragraphs run outward from the spine.
+A hollow circle is a section with no paragraphs: dashed if nothing is written yet, solid if it holds only
+figures, tables or equations. Curves join paragraphs in different sections:
+
+- **Solid**: they share distinctive wording. Hover over a paragraph to see which words.
+- **Dashed**: a cross-reference, such as `\ref` or `\cref`.
+
+It follows the file open in Overleaf and redraws a second or two after you type, without calling Claude. Changes
+your co-authors make in other files appear after the next **Sync**. The paragraph your cursor is in is ringed. Click a
+paragraph or heading to select it in Overleaf, which also attaches it to your next message to Claude.
+
+**Find topics with Claude** has Claude read the paper once and name three or four topics, with the words that
+mark each. The app then colors paragraphs and sentences by those words, so colors also follow your typing.
+Click a topic in the legend to see only that one. **Edit topics** changes the names and words, and **Update topics**
+asks Claude again, keeping the topics you have where they still fit. **Export** saves the figure as PNG or SVG,
+with the paper's title, its central message and the legend.
+
 Shortcuts, which work even while typing in Overleaf:
 
 - **⌘⇧J**: polish the text selected in Overleaf.
@@ -105,7 +128,7 @@ it out.
 
 ## Where things are saved
 
-Comments, replies, the revision plan, both chats and Claude's copy of each project are kept per Overleaf project in
+Comments, replies, the revision plan, the topics, both chats and Claude's copy of each project are kept per Overleaf project in
 `~/Library/Application Support/Paper Review/projects/<project id>/`. Nothing is added to your Overleaf
 project. ⚙ → **Open data folder** shows the folder.
 
@@ -122,8 +145,8 @@ npm test
 
 This runs the unit tests and an end-to-end test. The end-to-end test drives the real app against a fake
 Overleaf page that uses CodeMirror 6 and Overleaf's file-tree markup, with a stand-in for `claude`. It
-covers importing comments, paper order, all four modes, undo, Draft mode's plan and separate chat, and
-what Claude is told.
+covers importing comments, paper order, all four modes, undo, Draft mode's plan and separate chat, the
+live Structure view, and what Claude is told.
 
 ## Limits
 
@@ -131,6 +154,8 @@ what Claude is told.
   Writefull. Those internals aren't a stable, documented API. If an Overleaf update breaks applying
   edits, **Show** and **Copy new text** still work, and nothing is changed by mistake: an edit is only
   applied where its exact text is found.
+- Structure links and colors come from matching words, so treat them as hints: two paragraphs can make the
+  same point in different words and not be joined. Text hidden inside your own LaTeX macros isn't counted.
 - To open a file, the app clicks through Overleaf's file tree, so keep the file tree visible.
 - Some Google sign-ins refuse embedded browsers. If that happens, sign in to Overleaf with email and
   password or through your institution.

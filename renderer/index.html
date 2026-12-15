@@ -15,6 +15,11 @@
       <button id="nav-reload" class="icon-btn" title="Reload Overleaf">↻</button>
     </div>
     <div id="project-name" class="project-name muted">Open a project in Overleaf</div>
+    <div class="segmented view" id="view-select" role="tablist" aria-label="View">
+      <button data-view="overleaf" role="tab" class="active" title="Overleaf only">Overleaf</button>
+      <button data-view="split" role="tab" title="Overleaf with the paper's structure beside it, redrawn as you type">Split</button>
+      <button data-view="structure" role="tab" title="The paper's structure: sections, paragraphs, sentences and the ideas that connect them">Structure</button>
+    </div>
     <div class="segmented workspace" id="workspace-select" role="tablist" aria-label="Workspace">
       <button data-ws="review" role="tab" class="active" title="Work through reviewer comments and write the response letter">Review</button>
       <button data-ws="draft" role="tab" title="Revise your own draft: keep a revision plan and draft new text with Claude">Draft</button>
@@ -40,6 +45,24 @@
     <section class="left" id="left">
       <webview id="overleaf" partition="persist:overleaf" allowpopups></webview>
       <div id="overleaf-error" class="overlay-message hidden"></div>
+      <div class="gutter gutter-v gutter-structure" id="structure-gutter" title="Drag to resize"></div>
+      <section class="structure" id="structure" aria-label="Structure of the paper">
+        <header class="structure-bar">
+          <button id="structure-find" class="small" title="Claude reads the paper once and names the topics that run through it">Find topics with Claude</button>
+          <button id="structure-edit" class="ghost small" title="Rename topics or change the words that mark them">Edit topics</button>
+          <span id="structure-status" class="muted small-text"></span>
+          <div class="structure-zoom">
+            <button id="structure-out" class="icon-btn" title="Zoom out">−</button>
+            <button id="structure-fit" class="ghost small" title="Fit to the width of the pane">Fit</button>
+            <button id="structure-in" class="icon-btn" title="Zoom in">+</button>
+            <button id="structure-export" class="ghost small" title="Save the figure as a PNG or SVG image">Export</button>
+          </div>
+        </header>
+        <form id="topic-form" class="topic-form hidden"></form>
+        <div id="structure-legend" class="structure-legend"></div>
+        <div id="structure-view" class="structure-view"></div>
+        <div id="structure-tip" class="structure-tip hidden"></div>
+      </section>
     </section>
 
     <div class="gutter gutter-v" title="Drag to resize"></div>

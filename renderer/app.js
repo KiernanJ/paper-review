@@ -5,6 +5,7 @@ import { Overleaf, explain } from './overleaf.js';
 import { initLayout } from './layout.js';
 import * as comments from './comments.js';
 import * as chat from './chat.js';
+import * as structure from './structure.js';
 
 const $ = (id) => document.getElementById(id);
 const FRESH_MS = 45_000; // re-download the project before a Claude call if the copy is older
@@ -55,6 +56,15 @@ async function main() {
     taskExists: (id) => comments.listName() === 'tasks' && !!comments.byId(id),
     addTask,
     unfocusComment: () => comments.focus(null),
+    notify,
+  });
+  structure.initStructure({
+    projectId: () => state.projectId,
+    projectName: () => state.projectName,
+    model: () => chat.getModel(),
+    ensureFresh,
+    getDoc: () => overleaf.getDoc(),
+    reveal,
     notify,
   });
   showWorkspace('review');
@@ -161,6 +171,7 @@ async function setProject(id) {
   state.projectId = id;
   state.lastSync = 0;
   state.status = null;
+  structure.setProject();
   hideOverlay();
   $('btn-sync').disabled = !id;
   $('project-name').classList.toggle('active', !!id);
@@ -194,6 +205,7 @@ async function poll() {
   const st = await overleaf.status();
   if (!st || st.ok === false || st.projectId !== state.projectId) return;
   state.status = st;
+  structure.tick(st);
   if (st.projectName && st.projectName !== state.projectName) {
     setProjectName(st.projectName);
     window.paper.loadProject(state.projectId, { name: st.projectName });
@@ -224,6 +236,7 @@ async function sync({ force = false } = {}) {
     if (state.projectId !== id) return false;
     state.lastSync = Date.now();
     comments.setFromState(res.state);
+    structure.copied();
     return true;
   })().catch((err) => { notify(`Couldn't copy the project: ${cleanError(err)}`); return false; })
     .finally(() => { state.syncing = null; showSyncAge(); });
@@ -283,8 +296,8 @@ async function selectionLocation() {
 
 // ---------- Acting in Overleaf ----------
 
-async function reveal(file, quote) {
-  const r = await overleaf.reveal(file, quote);
+async function reveal(file, quote, line) {
+  const r = await overleaf.reveal(file, quote, line);
   return r.ok ? r : { ok: false, message: explain(r) };
 }
 
@@ -300,6 +313,7 @@ async function applyEdit(edit, key) {
   if (!r.ok) return { ok: false, message: explain(r) };
   const path = r.path || edit.file;
   await window.paper.writeSnapshotFile(state.projectId, path, r.text).catch(() => {});
+  structure.fileChanged(path, r.text);
   if (edit.comment && comments.byId(edit.comment)) {
     const data = await window.paper.logChange(state.projectId, edit.comment, { key, file: path, why: edit.why, before: r.before, after: edit.replace }, comments.listName());
     comments.setFromState(data);
@@ -331,6 +345,7 @@ async function undoEdit(applied, key) {
   const r = await overleaf.replace(applied.file, applied.after, applied.before);
   if (!r.ok) return { ok: false, message: explain(r) };
   await window.paper.writeSnapshotFile(state.projectId, r.path || applied.file, r.text).catch(() => {});
+  structure.fileChanged(r.path || applied.file, r.text);
   const owner = comments.getComments().find((c) => (c.changes || []).some((x) => x.key === key));
   if (owner) comments.setFromState(await window.paper.logChange(state.projectId, owner.id, { key, undo: true }, comments.listName()));
   return { ok: true };

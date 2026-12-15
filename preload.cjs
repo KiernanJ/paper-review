@@ -47,6 +47,12 @@ contextBridge.exposeInMainWorld('paper', {
   draftResponse: (payload, onEvent) => stream('comments:draftResponse', payload, onEvent),
   exportLetter: (id, list) => ipcRenderer.invoke('comments:export', id, list),
 
+  // The Structure view. `open` holds the text of files edited since the last copy, by path.
+  structure: (id, open) => ipcRenderer.invoke('structure:get', id, open),
+  findTopics: (payload, onEvent) => stream('structure:findTopics', payload, onEvent),
+  setTopics: (id, topics) => ipcRenderer.invoke('structure:setTopics', id, topics),
+  exportStructure: (id, image) => ipcRenderer.invoke('structure:export', id, image),
+
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   openDataFolder: (id) => ipcRenderer.invoke('open:dataFolder', id),
   onShortcut: (fn) => shortcutHandlers.push(fn),

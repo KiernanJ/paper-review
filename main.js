@@ -8,8 +8,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProjectStore, newId, readJson, writeJson } from './lib/store.js';
 import { askClaude } from './lib/claude.js';
-import { SYSTEM_PROMPTS, WORKSPACES, MODES, modeRules, TASK_BLOCK_RULES, COMMENTS_SCHEMA, commentsPrompt, responsePrompt, TASKS_SCHEMA, planPrompt } from './lib/prompts.js';
-import { extractSnapshot, listFiles, isTextFile, readText, writeText, readingOrder, paperPosition, locate } from './lib/paper.js';
+import { SYSTEM_PROMPTS, WORKSPACES, MODES, modeRules, TASK_BLOCK_RULES, COMMENTS_SCHEMA, commentsPrompt, responsePrompt, TASKS_SCHEMA, planPrompt, TOPICS_SCHEMA, topicsPrompt } from './lib/prompts.js';
+import { extractSnapshot, listFiles, isTextFile, readText, writeText, readingOrder, readTexFiles, paperPosition, locate } from './lib/paper.js';
+import { buildStructure, cleanTopics } from './lib/structure.js';
+import { MAX_TOPICS } from './lib/structure-svg.js';
 import { letterMarkdown, letterLatex, revisionLogMarkdown } from './lib/letter.js';
 
 const appDir = path.dirname(fileURLToPath(import.meta.url));
@@ -240,12 +242,13 @@ handle('snapshot:readFile', async (_e, projectId, rel) => {
 
 const running = new Map(); // requestId -> handle
 
-function run(event, requestId, options) {
+function run(event, requestId, options, onEvent) {
   return new Promise((resolve) => {
     const h = askClaude({
       ...options,
       onEvent: (ev) => {
         if (!event.sender.isDestroyed()) event.sender.send('claude:event', requestId, ev);
+        onEvent?.(ev);
         if (ev.type === 'done') { running.delete(requestId); resolve(ev); }
       },
     });
@@ -500,6 +503,57 @@ handle('comments:export', async (_e, projectId, list = 'comments') => {
   const sorted = [...data.comments];
   const body = res.filePath.endsWith('.md') ? letterMarkdown(data.projectName, sorted) : letterLatex(data.projectName, sorted);
   await fs.writeFile(res.filePath, body);
+  shell.showItemInFolder(res.filePath);
+  return res.filePath;
+});
+
+// ---------- Structure ----------
+
+// The paper's skeleton, from Claude's copy of the project plus the text now in the editor.
+// Claude isn't involved here, so this can run every time the text changes.
+handle('structure:get', async (_e, projectId, open = {}) => {
+  const store = await storeFor(projectId);
+  const texts = await readTexFiles(store.snapshotDir, await listFiles(store.snapshotDir));
+  for (const [file, text] of Object.entries(open)) if (/\.tex$/i.test(file)) texts.set(file, String(text));
+  if (!texts.size) return null;
+  const saved = (await store.load()).structure;
+  return { ...buildStructure(texts, { topics: cleanTopics(saved?.topics) }), message: saved?.message || '' };
+});
+
+// Claude reads the paper once and names its topics and their keywords.
+handle('structure:findTopics', async (event, { projectId, requestId, model }) => {
+  const store = await storeFor(projectId);
+  const current = cleanTopics((await store.load()).structure?.topics);
+  let problem = '';
+  const done = await run(event, requestId, {
+    cwd: store.snapshotDir,
+    prompt: topicsPrompt({ current, max: MAX_TOPICS }),
+    model: model || undefined,
+    jsonSchema: TOPICS_SCHEMA,
+  }, (ev) => { if (ev.type === 'error') problem = ev.message; });
+  if (done.stopped) return { ok: false, stopped: true };
+  const topics = cleanTopics(done.structured?.topics);
+  if (!topics.length) throw new Error(problem || 'Claude did not return any topics. Try again.');
+  await store.update((d) => { d.structure = { message: String(done.structured.message || '').trim(), topics }; });
+  return { ok: true, count: topics.length };
+});
+
+handle('structure:setTopics', async (_e, projectId, topics) => {
+  const store = await storeFor(projectId);
+  await store.update((d) => { d.structure = { message: '', ...d.structure, topics: cleanTopics(topics) }; });
+  return true;
+});
+
+handle('structure:export', async (_e, projectId, { svg, png }) => {
+  const store = await storeFor(projectId);
+  const name = ((await store.load()).projectName || 'paper').replace(/[^\w.-]+/g, '-').slice(0, 60);
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Save structure image',
+    defaultPath: path.join(app.getPath('documents'), `${name}-structure.png`),
+    filters: [{ name: 'PNG image', extensions: ['png'] }, { name: 'SVG image', extensions: ['svg'] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  await fs.writeFile(res.filePath, /\.svg$/i.test(res.filePath) ? String(svg) : Buffer.from(String(png), 'base64'));
   shell.showItemInFolder(res.filePath);
   return res.filePath;
 });

@@ -259,6 +259,43 @@ try {
   await until(() => ui(`document.querySelectorAll('#comment-list .comment').length === 0`), 'all removed');
   check(true, 'Clear removes every task');
 
+  // ---------- Structure view ----------
+  const paras = () => ui(`[...document.querySelectorAll('#structure-view .para')].map((g) => g.dataset.topic)`);
+  const heads = () => ui(`[...document.querySelectorAll('#structure-view .head')].map((t) => t.textContent)`);
+  await click('#view-select button[data-view="split"]');
+  await until(async () => (await heads()).length === 2, 'structure drawn');
+  check(JSON.stringify((await heads()).sort()) === '["1 Introduction","2 Method"]', 'Split draws the sections, numbered as in the paper', JSON.stringify(await heads()));
+  const parasBefore = (await paras()).length;
+  const callsBefore = fs.readFileSync(logFile, 'utf8').trim().split('\n').length;
+  await bridge('openFile', { path: 'main.tex' });
+  await bridge('replace', { path: 'main.tex', find: '\\end{document}', replace: '\\section{Results}\nPrior work struggles with noisy data. Ours does not.\n\\section{Outlook}\n\\end{document}' });
+  await until(async () => (await heads()).includes('3 Results'), 'structure follows typing', 6000);
+  check((await paras()).length === parasBefore + 1 && (await heads()).includes('4 Outlook'), 'new sections and paragraphs appear as they are typed, without pressing Sync');
+  check(await ui(`document.querySelectorAll('#structure-view .empty[data-empty]').length === 1`), 'a section with no text yet is drawn as a hollow circle');
+  check(fs.readFileSync(logFile, 'utf8').trim().split('\n').length === callsBefore, 'redrawing does not call Claude');
+  check((await paras()).every((t) => t === 'other'), 'paragraphs are gray until topics are named');
+  await click('#structure-find');
+  await until(async () => (await paras()).some((t) => t !== 'other'), 'topics colored');
+  const colored = await paras();
+  check(colored.at(-1) === '0' && colored.includes('1'), 'colors paragraphs by the topics Claude named', JSON.stringify(colored));
+  check(await ui(`document.querySelector('#structure-legend .topic-key').textContent.startsWith('Prior work (')`), 'the legend names each topic and counts its paragraphs');
+  await bridge('replace', { path: 'main.tex', find: 'Prior work struggles with noisy data. Ours does not.', replace: 'Our approach needs few examples.' });
+  await until(async () => (await paras()).at(-1) === '1', 'topic follows typing', 6000);
+  check(true, 'a paragraph changes color when its text changes topic');
+  await click('#view-select button[data-view="structure"]');
+  await ui(`[...document.querySelectorAll('#structure-view .para')][0].dispatchEvent(new MouseEvent('click', { bubbles: true })); true`);
+  await until(async () => (await bridge('status')).path === 'sections/intro.tex' && (await bridge('status')).selection?.text.startsWith('The results show'), 'paragraph opened in Overleaf');
+  check(await ui(`document.getElementById('left').classList.contains('view-split')`), 'clicking a paragraph selects it in Overleaf, with the structure still in view');
+  await until(() => ui(`document.querySelector('#structure-view .para.here')?.dataset.p === '0'`), 'cursor paragraph', 5000);
+  check(true, 'rings the paragraph the cursor is in');
+  await click('#structure-edit');
+  await ui(`document.querySelector('#topic-form .topic-row input').value = 'Background'; document.getElementById('topic-form').requestSubmit(); true`);
+  await until(() => ui(`document.querySelector('#structure-legend .topic-key')?.textContent.startsWith('Background (')`), 'topic renamed');
+  check(JSON.parse(fs.readFileSync(path.join(dataDir, 'projects', PROJECT, 'state.json'), 'utf8')).structure.topics[0].name === 'Background', 'topics can be edited, and are remembered per project');
+  const image = await ui(`import('./structure.js').then((m) => m.exportFigure()).then((r) => ({ svg: r.svg.slice(0, 4), png: r.png.slice(0, 8), size: r.png.length }))`);
+  check(image.svg === '<svg' && image.png === 'iVBORw0K' && image.size > 10000, 'makes an image of the figure to export', JSON.stringify(image));
+  await click('#view-select button[data-view="overleaf"]');
+
   await click('#workspace-select button[data-ws="review"]');
   await until(() => ui(`document.getElementById('list-title').textContent === 'Reviewer comments'`), 'back to review');
   const back = await ui(`({ msgs: document.querySelectorAll('.msg-wrap').length, write: document.querySelector('#mode-select button[data-mode="write"]').classList.contains('hidden') })`);
@@ -277,6 +314,7 @@ if (process.env.E2E_SCREENSHOT) {
 }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll end-to-end checks passed');
 server.close();
-fs.rmSync(tmp, { recursive: true, force: true });
+// Electron may still be writing here, which can make the delete fail. Exit either way.
+try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for the system to clear */ }
 app.exit(failures ? 1 : 0);
 }
