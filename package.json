@@ -1,10 +1,13 @@
 {
   "name": "paper-review",
   "version": "0.1.0",
-  "description": "Address reviewer comments with Overleaf, the comments, and Claude side by side",
+  "description": "Address reviewer comments or revise a draft, with Overleaf and Claude side by side",
   "main": "main.js",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js && electron test/e2e.js"

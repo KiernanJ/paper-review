@@ -141,6 +141,8 @@ try {
   const firstPrompt = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(JSON.parse).pop();
   check(firstPrompt.prompt.startsWith('[Mode: Polish') && firstPrompt.prompt.includes('Reviewer comment R1.1'), 'sends the mode rules and the clicked comment with the message');
   check(firstPrompt.args[firstPrompt.args.indexOf('--tools') + 1] === 'Read,Grep,Glob', 'Claude only gets read-only tools');
+  check(!firstPrompt.args.includes('--allowedTools') && firstPrompt.args[firstPrompt.args.indexOf('--permission-mode') + 1] === 'dontAsk', 'Claude cannot read outside the paper and the reviews');
+  check(firstPrompt.args[firstPrompt.args.indexOf('--setting-sources') + 1] === 'user', 'Claude Code settings inside an Overleaf project are ignored');
 
   // ---------- Guided: one approved step at a time ----------
   await sendChat('guided', 'Address R1.2.');

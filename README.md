@@ -8,22 +8,45 @@ changes in it.
 You still work in Overleaf with your normal account, so your collaborators see every change live, and
 Overleaf's history, track changes and ⌘Z all keep working.
 
+![Overleaf's editor, the live drawing of the paper's structure, and the reviewer comments and Claude panels, side by side](docs/screenshot.png)
+
+*A made-up paper in Split view. The editor on the left is the plain stand-in the tests use; in the app it is the
+real Overleaf site.*
+
 ## Setup (once)
 
-Requires Node.js 20+ and the `claude` command (Claude Code), already logged in.
+You need:
+
+- **A Mac.** The app has only been tested on macOS.
+- **Node.js 22.12 or newer.** Check with `node --version`; get it from [nodejs.org](https://nodejs.org).
+- **Claude Code**, signed in with your own account. [Install it](https://code.claude.com/docs/en/setup), then run
+  `claude` once in a terminal and sign in. If you already have it, run `claude update`.
+- **An Overleaf account.** The free plan is enough.
+
+Then, in a terminal:
 
 ```sh
-cd ~/GitHub/paper-review
+git clone https://github.com/KiernanJ/paper-review.git
+cd paper-review
 npm install
-npm approve-scripts electron esbuild   # only if npm says it skipped their install scripts
-npm link                               # optional: adds a `paper-review` command
+npm start
 ```
+
+The first start takes longer, because it downloads Electron. To start the app from any folder by typing
+`paper-review`, run `npm link` once inside this one.
+
+**To update**, quit the app, then run `git pull` and `npm install` in the same folder. Your comments, plans and
+chats are kept elsewhere, so updating doesn't touch them.
+
+## Before you use it on a paper
+
+- **The paper and the reviews are sent to Anthropic**, through your own Claude account, whenever you ask Claude
+  for something. Check that your co-authors, and any journal, funder or data agreement, allow that. Don't use
+  it for papers you are *reviewing*: journals usually treat those as confidential.
+- **Check what Claude writes.** It can be wrong about your field, your results and the literature.
+- **Everyone uses their own accounts.** Nothing in the app is shared between people except the paper itself, in Overleaf.
 
 ## Use
-
-```sh
-paper-review        # or: npm start
-```
 
 The first time, sign in to Overleaf in the left pane. You stay signed in between runs. Then open a project.
 
@@ -127,19 +150,33 @@ it out.
   always sees your latest text. This works on Overleaf's free plan; no git sync is needed.
 - **Editing.** Edits go through Overleaf's own editor, as if you had typed them. An edit is refused if
   its text has changed, appears more than once, or the project is view-only for you. Claude itself only
-  gets read-only tools (Read, Grep, Glob). It can't write files or run commands; it can only propose
-  edit blocks, and the app decides what to do with them according to the mode.
+  gets read-only tools (Read, Grep, Glob), and only for its copy of the paper and the reviews you added. It
+  can't write files or run commands; it can only propose edit blocks, and the app decides what to do with
+  them according to the mode.
+- **Shared projects.** Claude Code settings inside an Overleaf project are ignored, so a collaborator's file
+  can't make anything run on your computer.
 
 ## Where things are saved
 
 Comments, replies, the revision plan, the topics, both chats and Claude's copy of each project are kept per Overleaf project in
 `~/Library/Application Support/Paper Review/projects/<project id>/`. Nothing is added to your Overleaf
-project. ⚙ → **Open data folder** shows the folder.
+project. ⚙ → **Open data folder** shows the folder. Claude Code also keeps its own record of each conversation,
+in `~/.claude/projects/`.
 
 ## How Claude is used
 
 The app runs `claude -p` with your existing Claude Code login, so usage counts toward your normal Claude
 Code usage. Choose a model in the Claude panel. **New chat** starts a fresh conversation.
+
+## If something goes wrong
+
+- **"Could not start Claude Code"**: the app can't find `claude`. Check that `claude --version` works in a terminal.
+  If it is installed somewhere unusual, start the app with `CLAUDE_BIN=/full/path/to/claude npm start`.
+- **Claude says you're not logged in, or your sign-in has expired**: run `claude auth login` in a terminal, then try again.
+- **Comments don't link to the right passage, or Claude has old text**: press **Sync**.
+- **An edit can't be applied**: see *Limits* below. **Copy new text** always works.
+- **Anything else**: [open an issue](https://github.com/KiernanJ/paper-review/issues) with what you did and what you
+  saw. Issues are public, so leave out text from unpublished papers and reviews.
 
 ## Tests
 
