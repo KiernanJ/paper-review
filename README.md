@@ -100,6 +100,10 @@ It follows the file open in Overleaf and redraws a second or two after you type,
 your co-authors make in other files appear after the next **Sync**. The paragraph your cursor is in is ringed. Click a
 paragraph or heading to select it in Overleaf, which also attaches it to your next message to Claude.
 
+Move around it like a map: scroll or drag to go anywhere, and pinch or ⌘-scroll to zoom in on the point under the
+cursor. With the drawing selected, the arrow keys move, **+** and **−** zoom, and **0** goes back to the start, as
+**Fit** does. The view stays where you put it while you type.
+
 **Find topics with Claude** has Claude read the paper once and name three or four topics, with the words that
 mark each. The app then colors paragraphs and sentences by those words, so colors also follow your typing.
 Click a topic in the legend to see only that one. **Edit topics** changes the names and words, and **Update topics**

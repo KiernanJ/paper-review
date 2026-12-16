@@ -52,15 +52,15 @@
           <button id="structure-edit" class="ghost small" title="Rename topics or change the words that mark them">Edit topics</button>
           <span id="structure-status" class="muted small-text"></span>
           <div class="structure-zoom">
-            <button id="structure-out" class="icon-btn" title="Zoom out">−</button>
-            <button id="structure-fit" class="ghost small" title="Fit to the width of the pane">Fit</button>
-            <button id="structure-in" class="icon-btn" title="Zoom in">+</button>
+            <button id="structure-out" class="icon-btn" title="Zoom out (or pinch, or ⌘-scroll)">−</button>
+            <button id="structure-fit" class="ghost small" title="Back to the start, fitted to the width of the pane">Fit</button>
+            <button id="structure-in" class="icon-btn" title="Zoom in (or pinch, or ⌘-scroll)">+</button>
             <button id="structure-export" class="ghost small" title="Save the figure as a PNG or SVG image">Export</button>
           </div>
         </header>
         <form id="topic-form" class="topic-form hidden"></form>
         <div id="structure-legend" class="structure-legend"></div>
-        <div id="structure-view" class="structure-view"></div>
+        <div id="structure-view" class="structure-view" tabindex="0" role="region" aria-label="Drawing of the paper: drag or scroll to move, pinch to zoom"></div>
         <div id="structure-tip" class="structure-tip hidden"></div>
       </section>
     </section>

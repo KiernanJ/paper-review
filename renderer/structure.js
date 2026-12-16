@@ -10,7 +10,12 @@ const VIEWS = ['overleaf', 'split', 'structure'];
 let h; // helpers from app.js
 let view = 'overleaf';
 let data = null;
-let zoom = 1;
+let drawn = null; // the current drawing's width, and where its spine and bones are
+// Where the pane is looking. `zoom` is relative to fitting the pane's width. `x` is the middle of
+// the pane, measured from the spine so the view holds still as the drawing grows (null: centered).
+// `y` is the top of the pane. Both are in the drawing's own units.
+const camera = { zoom: 1, x: null, y: 0 };
+let panning = false;
 let onlyTopic = null; // a topic picked in the legend: its index, or 'other'
 let request = null; // the Claude run in progress
 
@@ -42,9 +47,9 @@ export function initStructure(helpers) {
   });
   $('structure-find').addEventListener('click', findTopics);
   $('structure-edit').addEventListener('click', () => ($('topic-form').classList.contains('hidden') ? showTopicForm() : hideTopicForm()));
-  $('structure-in').addEventListener('click', () => setZoom(zoom * 1.25));
-  $('structure-out').addEventListener('click', () => setZoom(zoom / 1.25));
-  $('structure-fit').addEventListener('click', () => setZoom(1));
+  $('structure-in').addEventListener('click', () => zoomBy(1.25));
+  $('structure-out').addEventListener('click', () => zoomBy(1 / 1.25));
+  $('structure-fit').addEventListener('click', fit);
   $('structure-export').addEventListener('click', exportImage);
 
   const layout = $('layout');
@@ -57,16 +62,22 @@ export function initStructure(helpers) {
   const pane = $('structure-view');
   pane.addEventListener('pointerover', (e) => hover(e.target));
   pane.addEventListener('pointerleave', () => hover(null));
-  pane.addEventListener('focusin', (e) => hover(e.target));
+  pane.addEventListener('focusin', (e) => {
+    if (e.target !== pane && e.target.matches(':focus-visible')) bringIntoView(e.target);
+    hover(e.target);
+  });
   pane.addEventListener('focusout', () => hover(null));
-  pane.addEventListener('click', (e) => go(e.target));
-  pane.addEventListener('scroll', () => hover(null));
-  pane.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e.target); } });
+  pane.addEventListener('keydown', onKey);
   pane.addEventListener('wheel', (e) => {
-    if (!e.ctrlKey && !e.metaKey) return; // pinch, or ⌘-scroll
     e.preventDefault();
-    setZoom(zoom * Math.exp(-e.deltaY * 0.01));
+    const unit = e.deltaMode === 1 ? 16 : 1; // some mice count in lines
+    if (e.ctrlKey || e.metaKey) { // pinch, or ⌘-scroll
+      const box = pane.getBoundingClientRect();
+      const by = Math.max(-30, Math.min(30, e.deltaY * unit)); // a mouse wheel moves in big steps
+      zoomBy(Math.exp(-by * 0.01), e.clientX - box.left, e.clientY - box.top);
+    } else panBy(e.deltaX * unit, e.deltaY * unit);
   }, { passive: false });
+  dragToPan(pane);
   $('structure-legend').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-topic]');
     if (!b) return;
@@ -77,7 +88,7 @@ export function initStructure(helpers) {
 
   let width = 0;
   new ResizeObserver(() => {
-    if (Math.abs(pane.clientWidth - width) < 4) return;
+    if (Math.abs(pane.clientWidth - width) < 4) { look(); return; }
     width = pane.clientWidth;
     draw();
   }).observe(pane);
@@ -110,7 +121,7 @@ export function setProject() {
   cursor = null;
   changed = true;
   onlyTopic = null;
-  zoom = 1;
+  fit();
   hideTopicForm();
   drawLegend();
   draw();
@@ -175,6 +186,7 @@ function draw() {
   if (!visible()) return;
   const pane = $('structure-view');
   if (!data?.sections.length) {
+    drawn = null;
     const note = document.createElement('p');
     note.className = 'empty muted';
     note.textContent = !h.projectId() ? 'Open a project in Overleaf to see its structure.'
@@ -182,32 +194,136 @@ function draw() {
     pane.replaceChildren(note);
     return;
   }
-  const { scrollTop, scrollLeft } = pane;
   const wanted = Math.max(420, pane.clientWidth / 0.95);
-  const { svg, width } = renderStructure(data, { theme: theme(), targetWidth: wanted, measure });
+  const { svg, width, spine, bones } = renderStructure(data, { theme: theme(), targetWidth: wanted, measure });
   pane.innerHTML = svg; // built from escaped text only
-  const el = pane.firstElementChild;
-  el.dataset.width = width;
-  size();
-  pane.scrollTop = scrollTop;
-  pane.scrollLeft = scrollLeft;
+  pane.style.background = THEMES[theme()].bg; // the drawing can be moved off its own background
+  drawn = { width, spine, bones };
+  look();
   markTopic();
   markCursor();
   $('structure-tip').classList.add('hidden');
 }
 
-function size() {
-  const el = $('structure-view').querySelector('svg');
-  if (!el) return;
-  const natural = Number(el.dataset.width);
-  const fit = Math.max(0.5, Math.min(1.4, ($('structure-view').clientWidth - 2) / natural));
-  el.style.width = `${natural * fit * zoom}px`;
-  el.style.height = 'auto';
+// ---------- Moving around ----------
+
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 8;
+
+// The pane's size, and how many pixels one unit of the drawing takes at zoom 1.
+function frame() {
+  const { clientWidth: w, clientHeight: h } = $('structure-view');
+  return { w, h, base: Math.max(0.5, Math.min(1.4, w / drawn.width)) };
 }
 
-function setZoom(z) {
-  zoom = Math.min(5, Math.max(0.3, z));
-  size();
+// Point the drawing at the camera. The SVG always fills the pane; only its viewBox moves, so it
+// stays sharp at any zoom.
+function look() {
+  const svg = svgEl();
+  if (!svg || !drawn) return;
+  const { w, h, base } = frame();
+  if (!w || !h) return;
+  camera.zoom = Math.min(MAX_SCALE / base, Math.max(MIN_SCALE / base, camera.zoom));
+  const scale = base * camera.zoom;
+  // Go anywhere, as long as a third of the pane (or half of a small drawing) still shows the paper.
+  const clamp = (v, size, from, to) => {
+    const keep = Math.min(size / 3 / scale, (to - from) / 2);
+    return Math.min(to - keep, Math.max(from + keep - size / scale, v));
+  };
+  const { bones } = drawn;
+  const left = clamp((camera.x == null ? drawn.width / 2 : drawn.spine + camera.x) - w / scale / 2, w, bones.left, bones.right);
+  if (camera.x != null) camera.x = left + w / scale / 2 - drawn.spine;
+  camera.y = clamp(camera.y, h, bones.top, bones.bottom);
+  svg.setAttribute('viewBox', `${left} ${camera.y} ${w / scale} ${h / scale}`);
+}
+
+// Move the view by this many pixels.
+function panBy(dx, dy) {
+  if (!drawn) return;
+  const scale = frame().base * camera.zoom;
+  if (dx) camera.x = (camera.x ?? drawn.width / 2 - drawn.spine) + dx / scale;
+  camera.y += dy / scale;
+  look();
+  hover(null);
+}
+
+// Zoom, keeping the point at (px, py) in the pane where it is. Without one, the middle.
+function zoomBy(factor, px, py) {
+  if (!drawn) return;
+  const { w, h, base } = frame();
+  const before = base * camera.zoom;
+  const after = Math.min(MAX_SCALE, Math.max(MIN_SCALE, before * factor));
+  const moved = 1 / before - 1 / after;
+  if (px != null) camera.x = (camera.x ?? drawn.width / 2 - drawn.spine) + (px - w / 2) * moved;
+  camera.y += (py ?? h / 2) * moved;
+  camera.zoom = after / base;
+  look();
+  hover(null);
+}
+
+function fit() {
+  Object.assign(camera, { zoom: 1, x: null, y: 0 });
+  look();
+}
+
+// Move just enough to show a mark that is outside the pane.
+function bringIntoView(mark) {
+  const pane = $('structure-view').getBoundingClientRect();
+  const box = mark.getBoundingClientRect();
+  const gap = (lo, hi, from, to) => (lo < from + 40 ? lo - from - 40 : hi > to - 40 ? hi - to + 40 : 0);
+  const dx = gap(box.left, box.right, pane.left, pane.right);
+  const dy = gap(box.top, box.bottom, pane.top, pane.bottom);
+  if (dx || dy) panBy(dx, dy);
+}
+
+// Drag anywhere to move. A press that doesn't move is still a click on what is under it.
+function dragToPan(pane) {
+  let last = null;
+  let moved = false;
+  pane.addEventListener('pointerdown', (e) => {
+    moved = false;
+    if (e.button === 0 && drawn) last = { x: e.clientX, y: e.clientY };
+  });
+  pane.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    if (!(e.buttons & 1)) { stop(); return; }
+    if (!panning) {
+      if (Math.hypot(e.clientX - last.x, e.clientY - last.y) < 4) return;
+      moved = true;
+      panning = true;
+      pane.setPointerCapture(e.pointerId);
+      $('layout').classList.add('panning');
+    }
+    panBy(last.x - e.clientX, last.y - e.clientY);
+    last = { x: e.clientX, y: e.clientY };
+  });
+  const stop = () => {
+    last = null;
+    panning = false;
+    $('layout').classList.remove('panning');
+  };
+  pane.addEventListener('pointerup', stop);
+  pane.addEventListener('pointercancel', stop);
+  pane.addEventListener('click', (e) => { if (!moved) go(e.target); });
+}
+
+function onKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const keys = {
+    Enter: () => go(e.target),
+    ' ': () => go(e.target),
+    ArrowLeft: () => panBy(-60, 0),
+    ArrowRight: () => panBy(60, 0),
+    ArrowUp: () => panBy(0, -60),
+    ArrowDown: () => panBy(0, 60),
+    '+': () => zoomBy(1.25),
+    '=': () => zoomBy(1.25),
+    '-': () => zoomBy(1 / 1.25),
+    0: fit,
+  };
+  if (!keys[e.key]) return;
+  e.preventDefault();
+  keys[e.key]();
 }
 
 function drawLegend() {
@@ -273,6 +389,7 @@ function hover(target) {
   const svg = svgEl();
   const tip = $('structure-tip');
   if (!svg || !data) return;
+  if (panning) target = null;
   const para = target?.closest?.('.para');
   const head = target?.closest?.('.head');
   const empty = target?.closest?.('.empty[data-empty]');
@@ -346,7 +463,13 @@ async function go(target) {
   const item = para ? data.paragraphs[Number(para.dataset.p)] : data.sections[Number(mark.dataset.s ?? mark.dataset.empty)];
   const line = item.fromLine ?? item.line;
   if (!item.quote) return;
-  if (view === 'structure') setView('split');
+  if (view === 'structure') {
+    setView('split');
+    draw(); // for the narrower pane, so the passage can be kept in sight
+    const same = para ? `.para[data-p="${para.dataset.p}"]` : mark.dataset.s ? `.head[data-s="${mark.dataset.s}"]` : `.empty[data-empty="${mark.dataset.empty}"]`;
+    const now = svgEl()?.querySelector(same);
+    if (now) bringIntoView(now);
+  }
   let r = await h.reveal(item.file, item.quote, line);
   // The passage changed since it was drawn: its first words usually still find it.
   if (!r.ok && item.quote.length > 60) r = await h.reveal(item.file, item.quote.slice(0, 60), line);

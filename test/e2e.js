@@ -288,6 +288,43 @@ try {
   check(await ui(`document.getElementById('left').classList.contains('view-split')`), 'clicking a paragraph selects it in Overleaf, with the structure still in view');
   await until(() => ui(`document.querySelector('#structure-view .para.here')?.dataset.p === '0'`), 'cursor paragraph', 5000);
   check(true, 'rings the paragraph the cursor is in');
+
+  // Moving around: real wheel and mouse input, checked by where a paragraph ends up on screen.
+  const spot = () => ui(`(() => { const b = document.querySelector('#structure-view .para[data-p="1"] .dot').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, size: b.width }; })()`);
+  const pane = await ui(`(() => { const b = document.getElementById('structure-view').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
+  const near = (a, b, by = 1.5) => Math.abs(a - b) <= by;
+  const input = async (e) => { win.webContents.sendInputEvent(e); await sleep(120); };
+  const settled = async () => { await sleep(200); return spot(); };
+  await click('#structure-fit');
+  const start = await settled();
+  await input({ type: 'mouseWheel', x: Math.round(start.x), y: Math.round(start.y), deltaX: -40, deltaY: -30, canScroll: true });
+  const scrolled = await settled();
+  check(!near(scrolled.x, start.x) && !near(scrolled.y, start.y) && near(scrolled.size, start.size, 0.1), 'scrolling moves the drawing both ways, even when it all fits', JSON.stringify({ start, scrolled }));
+  for (let i = 0; i < 5; i++) await input({ type: 'mouseWheel', x: Math.round(scrolled.x), y: Math.round(scrolled.y), deltaX: 0, deltaY: 30, modifiers: ['control'], canScroll: true });
+  const zoomed = await settled();
+  check(zoomed.size > scrolled.size * 1.5 && near(zoomed.x, scrolled.x, 4) && near(zoomed.y, scrolled.y, 4), 'zooming keeps the point under the cursor in place', JSON.stringify({ scrolled, zoomed }));
+  const from = { x: Math.round(zoomed.x), y: Math.round(zoomed.y) };
+  const clicksBefore = (await bridge('status')).selection?.text;
+  await input({ type: 'mouseDown', ...from, button: 'left', clickCount: 1 });
+  await input({ type: 'mouseMove', x: from.x + 30, y: from.y + 20, button: 'left', modifiers: ['leftButtonDown'] });
+  await input({ type: 'mouseMove', x: from.x + 60, y: from.y + 45, button: 'left', modifiers: ['leftButtonDown'] });
+  await input({ type: 'mouseUp', x: from.x + 60, y: from.y + 45, button: 'left', clickCount: 1 });
+  const dragged = await settled();
+  check(near(dragged.x, zoomed.x + 60) && near(dragged.y, zoomed.y + 45), 'dragging moves the drawing with the mouse', JSON.stringify({ zoomed, dragged }));
+  check((await bridge('status')).selection?.text === clicksBefore && !(await ui(`document.getElementById('layout').classList.contains('panning')`)), 'a drag that starts on a paragraph does not open it');
+  await bridge('replace', { path: 'main.tex', find: '\\end{document}', replace: '\\section{Extra}\n\\end{document}' });
+  await until(async () => (await heads()).includes('5 Extra'), 'redrawn with another section', 6000);
+  const redrawn = await settled();
+  check(near(redrawn.x, dragged.x, 3) && near(redrawn.size, dragged.size, 3), 'the view stays put when the drawing is redrawn', JSON.stringify({ dragged, redrawn }));
+  const corner = () => ui(`document.querySelector('#structure-view svg').getAttribute('viewBox')`);
+  let seen;
+  for (let i = 0; i < 30 && seen !== (seen = await corner()); i++) await input({ type: 'mouseWheel', x: from.x, y: from.y, deltaX: -900, deltaY: -900, canScroll: true });
+  const inSight = await ui(`(() => { const b = document.querySelector('#structure-view svg > g').getBoundingClientRect(); return { right: b.right, bottom: b.bottom }; })()`);
+  check(inSight.right > pane.x && inSight.bottom > pane.y && inSight.right < pane.x + pane.w, 'the drawing cannot be lost off the edge', JSON.stringify({ inSight, pane }));
+  await click('#structure-fit');
+  const refit = await settled();
+  check(near(refit.x, start.x, 3) && refit.x > pane.x && refit.x < pane.x + pane.w, 'Fit goes back to the start', JSON.stringify({ start, refit }));
+
   await click('#structure-edit');
   await ui(`document.querySelector('#topic-form .topic-row input').value = 'Background'; document.getElementById('topic-form').requestSubmit(); true`);
   await until(() => ui(`document.querySelector('#structure-legend .topic-key')?.textContent.startsWith('Background (')`), 'topic renamed');
